@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>E-Rapor SD Kurikulum Merdeka</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <style>
     /* Typography & Base Setup */
     body {
@@ -167,10 +168,8 @@
 
       let parsed = null;
       try {
-        // Mendukung tempel JSON murni maupun cuplikan const firebaseConfig = { ... };
         const jsonMatch = trimmed.match(/\{[\s\S]*\}/);
         const candidate = jsonMatch ? jsonMatch[0] : trimmed;
-        // Normalisasi kutip tunggal & key tanpa tanda kutip jika ditempel langsung dari JS snippet Firebase
         const normalized = candidate
           .replace(/(['"])?([a-zA-Z0-9_]+)(['"])?\s*:/g, '"$2":')
           .replace(/'/g, '"')
@@ -189,42 +188,15 @@
       return { ok: true, msg: 'Berhasil terhubung ke Cloud Firebase! Semua HP & laptop kini tersinkron real-time.' };
     };
 
-    window.syncWorkspaceToCloud = function (ws) {
-      if (!db || !currentUser || !ws || !ws.id) return;
-      clearTimeout(saveTimers[ws.id]);
-      cloudSyncStatus = 'Menyimpan ke Cloud...';
-      updateCloudStatusBadge();
-
-      saveTimers[ws.id] = setTimeout(async () => {
-        try {
-          if (!currentUser) return;
-          const wsRef = doc(db, 'artifacts', appId, 'public', 'data', 'erapor_workspaces', ws.id);
-          await setDoc(wsRef, {
-            payload: JSON.stringify(ws),
-            npsn: ws.profil?.npsn || '20600704',
-            kelas: ws.akademik?.kelas || '3',
-            rombel: ws.akademik?.rombel || 'A',
-            semester: ws.akademik?.semester || 'Ganjil',
-            updatedAt: new Date().toISOString()
-          });
-          isCloudConnected = true;
-          cloudSyncStatus = 'Cloud Real-Time Aktif';
-          updateCloudStatusBadge();
-        } catch (err) {
-          console.error('Gagal sinkronisasi real-time:', err);
-          cloudSyncStatus = 'Gagal Sinkron Cloud';
-          updateCloudStatusBadge();
-        }
-      }, 450);
-    };
-
-    window.deleteWorkspaceFromCloud = async function (wsId) {
-      if (!db || !currentUser || !wsId) return;
+    window.generateMagicCloudInviteLink = function () {
+      const saved = window.getStoredCustomFirebaseConfig();
+      if (!saved) return '';
       try {
-        const wsRef = doc(db, 'artifacts', appId, 'public', 'data', 'erapor_workspaces', wsId);
-        await deleteDoc(wsRef);
-      } catch (err) {
-        console.error('Gagal menghapus data cloud:', err);
+        const encoded = btoa(unescape(encodeURIComponent(saved)));
+        const baseUrl = window.location.href.split('#')[0].split('?')[0];
+        return `${baseUrl}?cloud=${encoded}`;
+      } catch (e) {
+        return '';
       }
     };
 
@@ -238,6 +210,24 @@
     async function initCloudSync(overrideConfig = null) {
       try {
         let firebaseConfig = overrideConfig;
+
+        if (!firebaseConfig) {
+          const urlParams = new URLSearchParams(window.location.search);
+          const cloudParam = urlParams.get('cloud');
+          if (cloudParam) {
+            try {
+              const decodedJson = decodeURIComponent(escape(atob(cloudParam)));
+              const parsedFromUrl = JSON.parse(decodedJson);
+              if (parsedFromUrl && parsedFromUrl.apiKey && parsedFromUrl.projectId) {
+                localStorage.setItem(CUSTOM_FB_STORAGE_KEY, JSON.stringify(parsedFromUrl, null, 2));
+                firebaseConfig = parsedFromUrl;
+                window.history.replaceState({}, document.title, window.location.pathname);
+              }
+            } catch (urlErr) {
+              console.warn('Parameter cloud link tidak valid:', urlErr);
+            }
+          }
+        }
 
         if (!firebaseConfig) {
           const savedCustom = window.getStoredCustomFirebaseConfig();
@@ -410,7 +400,6 @@
       }
     };
 
-    // Database Resmi 8 Dimensi Profil Lulusan (8 DPL) beserta Subdimensi, Tema/Bentuk Kegiatan, & Tujuan Kokurikuler
     const KOKURIKULER_DATABASE = {
       dimensi: [
         {
@@ -534,7 +523,6 @@
       ]
     };
 
-    // Database Resmi Tujuan Pembelajaran (TP) Lengkap Kelas 1 - 6 + Mapel Khusus (PAI, PAK, PJOK, B.Inggris, BMR, Seni)
     const TP_DATABASE_BY_KELAS = {
       '1': {
         'PABP': {
@@ -1148,7 +1136,6 @@
       }
     ];
 
-    // Daftar Siswa Terpisah Khusus Per Jenjang Kelas (1 - 6) agar Ruang Kerja Tidak Pernah Tercampur
     const SAMPLE_STUDENTS_BY_KELAS = {
       '1': [
         { nama: 'Alvaro Putra Wijaya', jk: 'L', tempatLahir: 'Pandeglang', tanggalLahir: '2019-03-14', agama: 'Islam', pendidikanSebelumnya: 'TK Pertiwi Panimbang', alamat: 'Kp. Cikadu Indah RT 01 RW 01', namaAyah: 'Rian Wijaya', namaIbu: 'Dewi Lestari', pekerjaanAyah: 'Wiraswasta', pekerjaanIbu: 'Ibu Rumah Tangga' },
@@ -1585,7 +1572,7 @@
     // =========================================================================
 
     const LOCAL_STATE_KEY = 'erapor_sd_local_workspaces_v2';
-    const IDLE_LIMIT_MS = 60 * 60 * 1000; // 60 Menit
+    const IDLE_LIMIT_MS = 60 * 60 * 1000;
 
     let appState = {
       auth: {
@@ -1673,7 +1660,6 @@
       }
     };
 
-    // Track user activity for 60-minute auto-logout
     ['click', 'keydown', 'mousemove', 'touchstart'].forEach(evt => {
       window.addEventListener(evt, () => {
         if (appState.auth.isLoggedIn) {
@@ -2125,7 +2111,7 @@
     }
 
     // =========================================================================
-    // 4. INLINE SVG ICON HELPER (ZERO EXTERNAL DEPENDENCIES)
+    // 4. INLINE SVG ICON HELPER
     // =========================================================================
 
     const ICONS = {
@@ -2464,13 +2450,14 @@
     function handleCreateWorkspace(e) {
       e.preventDefault();
       const kelas = document.getElementById('nw-kelas').value;
+      const rombel = document.getElementById('nw-rombel').value;
       const ws = createWorkspaceData({
         npsn: appState.auth.npsn,
         namaSekolahCustom: appState.auth.namaSekolahCustom,
         tahunAjaran: document.getElementById('nw-ta').value.trim(),
         semester: document.getElementById('nw-sem').value,
         kelas: kelas,
-        rombel: document.getElementById('nw-rombel').value,
+        rombel: rombel,
         withSampleData: document.getElementById('nw-sample').checked
       });
       appState.workspaces.push(ws);
@@ -3392,15 +3379,19 @@
                 ${ICONS.plus}
                 <span>Tambah Murid Manual</span>
               </button>
-              <button onclick="simulateDapodikImport()" class="px-3.5 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold rounded-xl">
-                Simulasi Impor Dapodik (Kelas ${escapeHtml(ws.akademik.kelas)})
+              <button onclick="openDapodikImportModal()" class="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 shadow-xs">
+                ${ICONS.plus}
+                <span>Impor dari File Dapodik (.xlsx/.xls)</span>
               </button>
-              <button onclick="exportStudentsCSV()" class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl">
-                Ekspor CSV
+              <button onclick="downloadStudentExcelTemplate()" class="px-3.5 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold rounded-xl">
+                Unduh Template Excel (.xlsx)
               </button>
-              <label class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl cursor-pointer">
-                <span>Impor CSV</span>
-                <input type="file" accept=".csv" onchange="importStudentsCSV(event)" class="hidden" />
+              <button onclick="exportStudentsExcel()" class="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold rounded-xl">
+                Ekspor Excel (.xlsx)
+              </button>
+              <label class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-xl cursor-pointer shadow-xs">
+                <span>Impor Template Excel</span>
+                <input type="file" accept=".xlsx,.xls" onchange="importStudentsExcel(event)" class="hidden" />
               </label>
             </div>
 
@@ -3707,6 +3698,318 @@
       showToast('Data murid berhasil disimpan!');
     }
 
+    let pendingDapodikRows = [];
+
+    function openDapodikImportModal() {
+      const ws = getActiveWorkspace();
+      pendingDapodikRows = [];
+      openModal(`
+        <div class="flex items-center justify-between pb-3 border-b border-slate-200">
+          <div>
+            <h3 class="text-lg font-bold text-slate-800">Impor Data Peserta Didik dari Dapodik</h3>
+            <p class="text-xs text-slate-500">Ruang Kerja Aktif: <strong>Kelas ${escapeHtml(ws.akademik.kelas)}${ws.akademik.rombel === 'Hanya Satu' ? '' : ' - ' + escapeHtml(ws.akademik.rombel)}</strong></p>
+          </div>
+          <button onclick="closeModal()" class="text-slate-400 hover:text-slate-600 font-bold text-lg">&times;</button>
+        </div>
+
+        <div class="mt-4 space-y-4 text-xs">
+          <div class="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 space-y-1">
+            <div class="font-bold">Mendukung File Excel Asli Unduhan Aplikasi Dapodik:</div>
+            <p class="text-[11px] leading-relaxed">
+              Unduh file <strong>Daftar Peserta Didik (.xlsx / .xls)</strong> dari menu <em>Peserta Didik &rarr; Unduh</em> di Dapodik lokal Anda, lalu pilih filenya di bawah ini. Sistem otomatis membaca baris header Dapodik (Nama, NIPD/NIS, NISN, JK, Tempat/Tgl Lahir, Agama, Alamat, Data Ayah/Ibu/Wali, Rombel Saat Ini).
+            </p>
+          </div>
+
+          <div class="border-2 border-dashed border-indigo-300 bg-indigo-50/40 rounded-2xl p-5 text-center space-y-2">
+            <label class="inline-flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl cursor-pointer shadow-xs transition">
+              <span>Pilih File Excel Dapodik (.xlsx / .xls)</span>
+              <input type="file" accept=".xlsx,.xls" onchange="handleDapodikFileUpload(event)" class="hidden" />
+            </label>
+            <div class="text-[11px] text-slate-500">Otomatis mendeteksi kolom NIPD, NISN, Nama, TTL, Agama, Orang Tua &amp; Rombel</div>
+          </div>
+
+          <div id="dapodik-preview-box" class="hidden space-y-3"></div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200">
+            <button type="button" onclick="closeModal(); simulateDapodikImport();" class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl">
+              Gunakan Data Simulasi Kelas ${escapeHtml(ws.akademik.kelas)}
+            </button>
+            <div class="flex items-center gap-2">
+              <button type="button" onclick="closeModal()" class="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-xl font-semibold">Batal</button>
+              <button type="button" id="btn-confirm-dapodik" onclick="confirmImportDapodikRows()" disabled class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-bold rounded-xl shadow-xs">
+                Impor ke Kelas ${escapeHtml(ws.akademik.kelas)}
+              </button>
+            </div>
+          </div>
+        </div>
+      `);
+    }
+
+    function handleDapodikFileUpload(e) {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      if (typeof XLSX === 'undefined') {
+        showToast('Library Excel belum siap, periksa koneksi internet.', 'error');
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = (evt) => {
+        try {
+          const data = new Uint8Array(evt.target.result);
+          const workbook = XLSX.read(data, { type: 'array' });
+          const sheet = workbook.Sheets[workbook.SheetNames[0]];
+          const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+
+          // Cari baris header Dapodik secara dinamis (biasanya baris ke-4 s.d. ke-7 di file Dapodik)
+          let headerRowIdx = -1;
+          for (let r = 0; r < Math.min(20, matrix.length); r++) {
+            const rowLower = matrix[r].map(c => String(c || '').toLowerCase().trim());
+            const hasNama = rowLower.some(c => c === 'nama' || c === 'nama peserta didik' || c === 'nama lengkap');
+            const hasId = rowLower.some(c => c.includes('nisn') || c.includes('nipd') || c === 'jk');
+            if (hasNama && hasId) {
+              headerRowIdx = r;
+              break;
+            }
+          }
+
+          if (headerRowIdx === -1) {
+            showToast('Header kolom Dapodik (Nama / NISN / NIPD) tidak ditemukan pada file ini.', 'error');
+            return;
+          }
+
+          // Gabungkan baris sub-header jika ada (misal header bertingkat Ayah/Ibu/Wali pada ekspor Dapodik)
+          const mainHeaders = matrix[headerRowIdx].map(c => String(c || '').toLowerCase().trim());
+          const nextRow = matrix[headerRowIdx + 1] || [];
+          const isNextSubHeader = nextRow.some(c => ['nama', 'tahun lahir', 'jenjang pendidikan', 'pekerjaan', 'penghasilan'].includes(String(c || '').toLowerCase().trim()));
+          const dataStartIdx = isNextSubHeader ? headerRowIdx + 2 : headerRowIdx + 1;
+
+          // Identifikasi indeks kolom Data Ayah, Data Ibu, Data Wali dari header bertingkat Dapodik
+          let ayahNameIdx = -1, ayahJobIdx = -1;
+          let ibuNameIdx = -1, ibuJobIdx = -1;
+          let waliNameIdx = -1;
+          let currentSection = '';
+
+          mainHeaders.forEach((h, colIdx) => {
+            if (h.includes('ayah')) currentSection = 'ayah';
+            else if (h.includes('ibu')) currentSection = 'ibu';
+            else if (h.includes('wali')) currentSection = 'wali';
+
+            const sub = isNextSubHeader ? String(nextRow[colIdx] || '').toLowerCase().trim() : h;
+            if (currentSection === 'ayah') {
+              if ((sub === 'nama' || sub.includes('nama ayah')) && ayahNameIdx === -1) ayahNameIdx = colIdx;
+              if (sub.includes('pekerjaan') && ayahJobIdx === -1) ayahJobIdx = colIdx;
+            } else if (currentSection === 'ibu') {
+              if ((sub === 'nama' || sub.includes('nama ibu')) && ibuNameIdx === -1) ibuNameIdx = colIdx;
+              if (sub.includes('pekerjaan') && ibuJobIdx === -1) ibuJobIdx = colIdx;
+            } else if (currentSection === 'wali') {
+              if ((sub === 'nama' || sub.includes('nama wali')) && waliNameIdx === -1) waliNameIdx = colIdx;
+            }
+          });
+
+          const findCol = (...candidates) => {
+            for (const cand of candidates) {
+              const idx = mainHeaders.findIndex(h => h === cand || h.includes(cand));
+              if (idx !== -1) return idx;
+            }
+            return -1;
+          };
+
+          const colNama = findCol('nama peserta didik', 'nama lengkap', 'nama');
+          const colNipd = findCol('nipd', 'nis', 'no induk');
+          const colNisn = findCol('nisn');
+          const colJk = findCol('jk', 'jenis kelamin', 'l/p');
+          const colTmpLahir = findCol('tempat lahir');
+          const colTglLahir = findCol('tanggal lahir', 'tgl lahir');
+          const colAgama = findCol('agama');
+          const colAlamat = findCol('alamat');
+          const colRt = findCol('rt');
+          const colRw = findCol('rw');
+          const colKelurahan = findCol('kelurahan', 'desa');
+          const colKecamatan = findCol('kecamatan');
+          const colRombel = findCol('rombel saat ini', 'rombel', 'kelas');
+          const colSekolahAsal = findCol('sekolah asal', 'asal sekolah', 'tk/paud');
+          const colJenisPendaftaran = findCol('jenis pendaftaran', 'status');
+
+          const parsedList = [];
+          for (let r = dataStartIdx; r < matrix.length; r++) {
+            const row = matrix[r];
+            if (!row || row.length === 0) continue;
+            const nama = String(row[colNama] || '').trim();
+            if (!nama || nama.toLowerCase() === 'nama' || nama.toLowerCase().startsWith('total')) continue;
+
+            const jkRaw = colJk !== -1 ? String(row[colJk] || '').trim().toUpperCase() : 'L';
+            const jk = jkRaw.startsWith('P') ? 'P' : 'L';
+
+            let alamatFull = colAlamat !== -1 ? String(row[colAlamat] || '').trim() : '';
+            const rt = colRt !== -1 ? String(row[colRt] || '').trim() : '';
+            const rw = colRw !== -1 ? String(row[colRw] || '').trim() : '';
+            const kel = colKelurahan !== -1 ? String(row[colKelurahan] || '').trim() : '';
+            const kec = colKecamatan !== -1 ? String(row[colKecamatan] || '').trim() : '';
+            if (rt || rw) alamatFull += ` RT ${rt.padStart(2, '0')} RW ${rw.padStart(2, '0')}`;
+            if (kel) alamatFull += `, ${kel}`;
+            if (kec) alamatFull += `, ${kec}`;
+
+            const jenisReg = colJenisPendaftaran !== -1 ? String(row[colJenisPendaftaran] || '').toLowerCase() : '';
+            const isPindahan = jenisReg.includes('pindah') || jenisReg.includes('mutasi');
+
+            parsedList.push({
+              nis: colNipd !== -1 ? String(row[colNipd] || '').trim() : '',
+              nisn: colNisn !== -1 ? String(row[colNisn] || '').trim() : '',
+              nama,
+              jk,
+              tempatLahir: colTmpLahir !== -1 ? String(row[colTmpLahir] || '').trim() : 'Pandeglang',
+              tanggalLahir: colTglLahir !== -1 ? normalizeExcelDateValue(row[colTglLahir]) : '2016-05-01',
+              agama: colAgama !== -1 ? (String(row[colAgama] || '').trim() || 'Islam') : 'Islam',
+              pendidikanSebelumnya: colSekolahAsal !== -1 ? String(row[colSekolahAsal] || '').trim() : 'TK',
+              alamat: alamatFull.replace(/^,\s*/, '').trim(),
+              namaAyah: ayahNameIdx !== -1 ? String(row[ayahNameIdx] || '').trim() : '',
+              pekerjaanAyah: ayahJobIdx !== -1 ? String(row[ayahJobIdx] || '').trim() : '',
+              namaIbu: ibuNameIdx !== -1 ? String(row[ibuNameIdx] || '').trim() : '',
+              pekerjaanIbu: ibuJobIdx !== -1 ? String(row[ibuJobIdx] || '').trim() : '',
+              namaWali: waliNameIdx !== -1 ? String(row[waliNameIdx] || '').trim() : '',
+              statusMutasi: isPindahan ? 'Pindahan' : 'Awal',
+              asalSekolah: isPindahan && colSekolahAsal !== -1 ? String(row[colSekolahAsal] || '').trim() : '',
+              rombelDapodik: colRombel !== -1 ? String(row[colRombel] || '').trim() : ''
+            });
+          }
+
+          if (parsedList.length === 0) {
+            showToast('Tidak ada baris data siswa yang valid di file tersebut.', 'error');
+            return;
+          }
+
+          pendingDapodikRows = parsedList;
+          const rombelSet = Array.from(new Set(parsedList.map(x => x.rombelDapodik).filter(Boolean)));
+          const ws = getActiveWorkspace();
+          const defaultRombelMatch = rombelSet.find(rb => rb.includes(String(ws.akademik.kelas))) || 'ALL';
+
+          const previewBox = document.getElementById('dapodik-preview-box');
+          const confirmBtn = document.getElementById('btn-confirm-dapodik');
+          if (previewBox) {
+            previewBox.classList.remove('hidden');
+            previewBox.innerHTML = `
+              <div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="font-bold text-emerald-900">Terbaca ${parsedList.length} Siswa dari File Dapodik (${escapeHtml(file.name)})</span>
+                  ${rombelSet.length > 0 ? `
+                    <div class="flex items-center gap-1.5">
+                      <span class="text-[11px] font-semibold text-emerald-800">Filter Rombel Dapodik:</span>
+                      <select id="dapodik-rombel-filter" onchange="updateDapodikPreviewList()" class="px-2.5 py-1 bg-white border border-emerald-300 rounded-lg text-xs font-bold text-slate-800">
+                        <option value="ALL">Semua Rombel (${parsedList.length} siswa)</option>
+                        ${rombelSet.map(rb => `<option value="${escapeHtml(rb)}" ${rb === defaultRombelMatch ? 'selected' : ''}>${escapeHtml(rb)} (${parsedList.filter(x => x.rombelDapodik === rb).length} siswa)</option>`).join('')}
+                      </select>
+                    </div>
+                  ` : ''}
+                </div>
+                <div id="dapodik-preview-table" class="max-h-44 overflow-y-auto bg-white rounded-lg border border-emerald-200"></div>
+              </div>
+            `;
+            updateDapodikPreviewList();
+          }
+          if (confirmBtn) confirmBtn.disabled = false;
+        } catch (err) {
+          console.error(err);
+          showToast('Gagal memproses file Excel Dapodik. Pastikan file tidak terenkripsi password.', 'error');
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function getFilteredDapodikRows() {
+      const filterEl = document.getElementById('dapodik-rombel-filter');
+      const selectedRb = filterEl ? filterEl.value : 'ALL';
+      if (selectedRb === 'ALL') return pendingDapodikRows;
+      return pendingDapodikRows.filter(r => r.rombelDapodik === selectedRb);
+    }
+
+    function updateDapodikPreviewList() {
+      const rows = getFilteredDapodikRows();
+      const tblBox = document.getElementById('dapodik-preview-table');
+      const confirmBtn = document.getElementById('btn-confirm-dapodik');
+      const ws = getActiveWorkspace();
+      if (confirmBtn) {
+        confirmBtn.textContent = `Impor ${rows.length} Murid ke Kelas ${ws.akademik.kelas}`;
+      }
+      if (!tblBox) return;
+      tblBox.innerHTML = `
+        <table class="w-full text-left border-collapse text-[11px]">
+          <thead>
+            <tr class="bg-slate-50 border-b border-slate-200 text-slate-600">
+              <th class="p-2 w-8 text-center">No</th>
+              <th class="p-2">Nama Peserta Didik</th>
+              <th class="p-2">NIPD / NISN</th>
+              <th class="p-2">JK</th>
+              <th class="p-2">Rombel</th>
+              <th class="p-2">Nama Ayah / Ibu</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            ${rows.map((r, i) => `
+              <tr>
+                <td class="p-2 text-center text-slate-500">${i + 1}</td>
+                <td class="p-2 font-bold text-slate-800">${escapeHtml(r.nama)}</td>
+                <td class="p-2 text-slate-600">${escapeHtml(r.nis || '-')} / ${escapeHtml(r.nisn || '-')}</td>
+                <td class="p-2">${escapeHtml(r.jk)}</td>
+                <td class="p-2"><span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">${escapeHtml(r.rombelDapodik || '-')}</span></td>
+                <td class="p-2 text-slate-600">${escapeHtml(r.namaAyah || '-')} / ${escapeHtml(r.namaIbu || '-')}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    function confirmImportDapodikRows() {
+      const ws = getActiveWorkspace();
+      const rows = getFilteredDapodikRows();
+      if (!rows || rows.length === 0) return;
+
+      const existingNisn = new Set(ws.students.map(s => String(s.nisn || '').trim()).filter(Boolean));
+      const existingNames = new Set(ws.students.map(s => s.nama.toLowerCase().trim()));
+      let added = 0;
+      let skipped = 0;
+
+      rows.forEach((item, idx) => {
+        if ((item.nisn && existingNisn.has(item.nisn)) || existingNames.has(item.nama.toLowerCase().trim())) {
+          skipped++;
+          return;
+        }
+        const id = `std-dpd-${ws.id}-${Date.now()}-${idx}`;
+        ws.students.push({
+          id,
+          nis: item.nis || `26270${ws.akademik.kelas}${String(ws.students.length + 1).padStart(2, '0')}`,
+          nisn: item.nisn || `016000${ws.students.length + 1}`,
+          nama: item.nama,
+          jk: item.jk,
+          tempatLahir: item.tempatLahir,
+          tanggalLahir: item.tanggalLahir,
+          agama: item.agama,
+          pendidikanSebelumnya: item.pendidikanSebelumnya,
+          alamat: item.alamat,
+          namaAyah: item.namaAyah,
+          pekerjaanAyah: item.pekerjaanAyah,
+          namaIbu: item.namaIbu,
+          pekerjaanIbu: item.pekerjaanIbu,
+          alamatOrtu: item.alamat,
+          namaWali: item.namaWali,
+          statusMutasi: item.statusMutasi,
+          asalSekolah: item.asalSekolah,
+          foto: ''
+        });
+        if (ws.ekstrakurikuler.membership['eks-pramuka']) {
+          ws.ekstrakurikuler.membership['eks-pramuka'][id] = true;
+        }
+        added++;
+      });
+
+      pendingDapodikRows = [];
+      saveState();
+      closeModal();
+      render();
+      showToast(`Berhasil mengimpor ${added} siswa Dapodik ke Kelas ${ws.akademik.kelas}${skipped > 0 ? ` (${skipped} duplikat dilewati)` : ''}!`);
+    }
+
     function simulateDapodikImport() {
       const ws = getActiveWorkspace();
       const existingNisn = new Set(ws.students.map(s => s.nisn));
@@ -3732,46 +4035,179 @@
       showToast(added > 0 ? `Berhasil menarik ${added} murid Dapodik khusus Kelas ${ws.akademik.kelas} (${ws.akademik.rombel})!` : `Semua murid contoh khusus Kelas ${ws.akademik.kelas} sudah ada di ruang kerja ini.`);
     }
 
-    function exportStudentsCSV() {
+    function downloadStudentExcelTemplate() {
       const ws = getActiveWorkspace();
-      const headers = ['NIS', 'NISN', 'Nama_Lengkap', 'JK', 'Tempat_Lahir', 'Tanggal_Lahir', 'Agama', 'Pendidikan_Sebelumnya', 'Alamat', 'Nama_Ayah', 'Pekerjaan_Ayah', 'Nama_Ibu', 'Pekerjaan_Ibu'];
-      const rows = ws.students.map(s => [
-        s.nis, s.nisn, s.nama, s.jk, s.tempatLahir, s.tanggalLahir, s.agama, s.pendidikanSebelumnya, s.alamat, s.namaAyah, s.pekerjaanAyah, s.namaIbu, s.pekerjaanIbu
-      ].map(v => `"${String(v || '').replace(/"/g, '""')}"`).join(','));
-
-      const csv = [headers.join(','), ...rows].join('\n');
-      downloadFile(csv, `Data_Murid_Kelas_${ws.akademik.kelas}.csv`, 'text/csv;charset=utf-8;');
-      showToast('Data Murid CSV berhasil diekspor!');
+      if (typeof XLSX === 'undefined') {
+        showToast('Library Excel sedang dimuat, coba sesaat lagi.', 'error');
+        return;
+      }
+      const templateRows = [
+        {
+          'NIS': '262701001',
+          'NISN': '0164829001',
+          'Nama Lengkap': 'Contoh Nama Murid 1',
+          'JK (L/P)': 'L',
+          'Tempat Lahir': 'Pandeglang',
+          'Tanggal Lahir (YYYY-MM-DD)': '2017-05-14',
+          'Agama': 'Islam',
+          'Pendidikan Sebelumnya': 'TK Pertiwi',
+          'Alamat Murid': 'Kp. Cikadu Indah RT 01 RW 01',
+          'Nama Ayah': 'Ahmad Subagja',
+          'Pekerjaan Ayah': 'Wiraswasta',
+          'Nama Ibu': 'Siti Aminah',
+          'Pekerjaan Ibu': 'Ibu Rumah Tangga',
+          'Nama Wali': '',
+          'Status Pendaftaran (Awal/Pindahan)': 'Awal',
+          'Asal Sekolah': ''
+        }
+      ];
+      const worksheet = XLSX.utils.json_to_sheet(templateRows);
+      worksheet['!cols'] = [
+        { wch: 14 }, { wch: 14 }, { wch: 28 }, { wch: 10 }, { wch: 16 },
+        { wch: 24 }, { wch: 12 }, { wch: 22 }, { wch: 30 }, { wch: 22 },
+        { wch: 18 }, { wch: 22 }, { wch: 18 }, { wch: 18 }, { wch: 26 }, { wch: 22 }
+      ];
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Template_Siswa');
+      XLSX.writeFile(workbook, `Template_Data_Siswa_Kelas_${ws.akademik.kelas}.xlsx`);
+      showToast('Template Excel (.xlsx) berhasil diunduh!');
     }
 
-    function importStudentsCSV(e) {
+    function exportStudentsExcel() {
+      const ws = getActiveWorkspace();
+      if (typeof XLSX === 'undefined') {
+        showToast('Library Excel sedang dimuat, coba sesaat lagi.', 'error');
+        return;
+      }
+      const rows = ws.students.map(s => ({
+        'NIS': s.nis || '',
+        'NISN': s.nisn || '',
+        'Nama Lengkap': s.nama || '',
+        'JK (L/P)': s.jk || 'L',
+        'Tempat Lahir': s.tempatLahir || '',
+        'Tanggal Lahir (YYYY-MM-DD)': s.tanggalLahir || '',
+        'Agama': s.agama || 'Islam',
+        'Pendidikan Sebelumnya': s.pendidikanSebelumnya || '',
+        'Alamat Murid': s.alamat || '',
+        'Nama Ayah': s.namaAyah || '',
+        'Pekerjaan Ayah': s.pekerjaanAyah || '',
+        'Nama Ibu': s.namaIbu || '',
+        'Pekerjaan Ibu': s.pekerjaanIbu || '',
+        'Nama Wali': s.namaWali || '',
+        'Status Pendaftaran (Awal/Pindahan)': s.statusMutasi || 'Awal',
+        'Asal Sekolah': s.asalSekolah || ''
+      }));
+
+      const worksheet = XLSX.utils.json_to_sheet(rows);
+      worksheet['!cols'] = [
+        { wch: 14 }, { wch: 14 }, { wch: 28 }, { wch: 10 }, { wch: 16 },
+        { wch: 24 }, { wch: 12 }, { wch: 22 }, { wch: 30 }, { wch: 22 },
+        { wch: 18 }, { wch: 22 }, { wch: 18 }, { wch: 18 }, { wch: 26 }, { wch: 22 }
+      ];
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, `Kelas_${ws.akademik.kelas}`);
+      XLSX.writeFile(workbook, `Data_Murid_Kelas_${ws.akademik.kelas}.xlsx`);
+      showToast('Data Murid Excel (.xlsx) berhasil diekspor!');
+    }
+
+    function normalizeExcelDateValue(rawVal) {
+      if (!rawVal) return '2016-05-01';
+      if (typeof rawVal === 'number' && typeof XLSX !== 'undefined' && XLSX.SSF) {
+        const parsed = XLSX.SSF.parse_date_code(rawVal);
+        if (parsed && parsed.y && parsed.m && parsed.d) {
+          return `${parsed.y}-${String(parsed.m).padStart(2, '0')}-${String(parsed.d).padStart(2, '0')}`;
+        }
+      }
+      const str = String(rawVal).trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+      const dmy = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+      if (dmy) {
+        return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+      }
+      return str;
+    }
+
+    function importStudentsExcel(e) {
       const file = e.target.files?.[0];
       if (!file) return;
+      if (typeof XLSX === 'undefined') {
+        showToast('Library Excel belum siap, periksa koneksi internet.', 'error');
+        return;
+      }
       const reader = new FileReader();
-      reader.onload = () => {
-        const ws = getActiveWorkspace();
-        const lines = reader.result.split(/\r?\n/).filter(l => l.trim());
-        let count = 0;
-        for (let i = 1; i < lines.length; i++) {
-          const cols = lines[i].split(',').map(c => c.replace(/^"|"$/g, '').trim());
-          if (cols[2]) {
-            const id = 'std-' + Date.now() + '-' + i;
-            ws.students.push({
-              id, nis: cols[0] || `24250${i}`, nisn: cols[1] || `015000${i}`, nama: cols[2],
-              jk: cols[3] === 'P' ? 'P' : 'L', tempatLahir: cols[4] || 'Pandeglang', tanggalLahir: cols[5] || '2016-05-01',
-              agama: cols[6] || 'Islam', pendidikanSebelumnya: cols[7] || 'TK', alamat: cols[8] || '',
-              namaAyah: cols[9] || '', pekerjaanAyah: cols[10] || '', namaIbu: cols[11] || '', pekerjaanIbu: cols[12] || '',
-              alamatOrtu: cols[8] || '', namaWali: '', statusMutasi: 'Awal', asalSekolah: '', foto: ''
+      reader.onload = (evt) => {
+        try {
+          const data = new Uint8Array(evt.target.result);
+          const workbook = XLSX.read(data, { type: 'array' });
+          const firstSheetName = workbook.SheetNames[0];
+          const worksheet = workbook.Sheets[firstSheetName];
+          const jsonRows = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+
+          const ws = getActiveWorkspace();
+          let count = 0;
+
+          jsonRows.forEach((row, idx) => {
+            const normalizedRow = {};
+            Object.keys(row).forEach(k => {
+              normalizedRow[k.toLowerCase().trim()] = row[k];
             });
-            if (ws.ekstrakurikuler.membership['eks-pramuka']) ws.ekstrakurikuler.membership['eks-pramuka'][id] = true;
+
+            const pick = (...keys) => {
+              for (const key of keys) {
+                if (normalizedRow[key] !== undefined && String(normalizedRow[key]).trim() !== '') {
+                  return String(normalizedRow[key]).trim();
+                }
+              }
+              return '';
+            };
+
+            const nama = pick('nama lengkap', 'nama', 'nama siswa', 'nama murid', 'nama peserta didik');
+            if (!nama) return;
+
+            const jkRaw = pick('jk (l/p)', 'jk', 'jenis kelamin', 'l/p').toUpperCase();
+            const jk = jkRaw.startsWith('P') ? 'P' : 'L';
+            const rawTgl = normalizedRow['tanggal lahir (yyyy-mm-dd)'] ?? normalizedRow['tanggal lahir'] ?? normalizedRow['tgl lahir'] ?? '';
+            const statusRaw = pick('status pendaftaran (awal/pindahan)', 'status pendaftaran', 'status');
+
+            const id = `std-xl-${Date.now()}-${idx}`;
+            ws.students.push({
+              id,
+              nis: pick('nis', 'no induk') || `26270${ws.akademik.kelas}${String(ws.students.length + 1).padStart(2, '0')}`,
+              nisn: pick('nisn') || `015000${ws.students.length + 1}`,
+              nama,
+              jk,
+              tempatLahir: pick('tempat lahir', 'tmp lahir') || 'Pandeglang',
+              tanggalLahir: normalizeExcelDateValue(rawTgl),
+              agama: pick('agama') || 'Islam',
+              pendidikanSebelumnya: pick('pendidikan sebelumnya', 'asal tk', 'tk/paud') || 'TK',
+              alamat: pick('alamat murid', 'alamat', 'alamat peserta didik', 'alamat tempat tinggal'),
+              namaAyah: pick('nama ayah', 'ayah'),
+              pekerjaanAyah: pick('pekerjaan ayah'),
+              namaIbu: pick('nama ibu', 'ibu'),
+              pekerjaanIbu: pick('pekerjaan ibu'),
+              alamatOrtu: pick('alamat orang tua', 'alamat murid', 'alamat'),
+              namaWali: pick('nama wali', 'wali'),
+              statusMutasi: statusRaw.toLowerCase().includes('pindah') ? 'Pindahan' : 'Awal',
+              asalSekolah: pick('asal sekolah'),
+              foto: ''
+            });
+
+            if (ws.ekstrakurikuler.membership['eks-pramuka']) {
+              ws.ekstrakurikuler.membership['eks-pramuka'][id] = true;
+            }
             count++;
-          }
+          });
+
+          saveState();
+          render();
+          e.target.value = '';
+          showToast(`Berhasil mengimpor ${count} murid dari file Excel (${file.name})!`);
+        } catch (err) {
+          console.error(err);
+          showToast('Gagal membaca file Excel. Pastikan format .xlsx atau .xls valid.', 'error');
         }
-        saveState();
-        render();
-        showToast(`Berhasil mengimpor ${count} murid dari CSV!`);
       };
-      reader.readAsText(file);
+      reader.readAsArrayBuffer(file);
     }
 
     // =========================================================================
@@ -4082,7 +4518,6 @@
 
       return `
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          <!-- Left & Middle: TP List from Embedded Database -->
           <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
               <div class="flex flex-wrap items-center gap-2">
@@ -4128,7 +4563,6 @@
             </form>
           </div>
 
-          <!-- Right: KKTP Interval Settings -->
           <div class="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-4">
             <h4 class="font-bold text-slate-800 text-sm">Pengaturan Skala Interval KKTP</h4>
             <p class="text-xs text-slate-500">Ambang batas ketuntasan menentukan penanda remedial otomatis pada input nilai & sintesis deskripsi.</p>
@@ -4670,7 +5104,6 @@
 
       return `
         <div class="space-y-5">
-          <!-- Header Card matching reference -->
           <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
             <div class="flex items-center gap-3">
               <div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center shrink-0">
@@ -4697,7 +5130,6 @@
             </div>
           </div>
 
-          <!-- Kegiatan Accordion Cards -->
           <div class="space-y-4">
             ${kegiatanList.length === 0 ? `
               <div class="bg-white p-10 rounded-2xl border border-dashed border-slate-300 text-center space-y-3">
@@ -4715,7 +5147,6 @@
 
               return `
                 <div class="bg-white rounded-2xl border border-blue-200/80 shadow-xs overflow-hidden">
-                  <!-- Card Header -->
                   <div class="px-5 py-3.5 bg-blue-50/40 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
                     <div class="flex items-center gap-3 flex-1 min-w-[220px]">
                       <span class="px-2.5 py-1 rounded-lg bg-blue-100 text-blue-700 text-xs font-bold shrink-0">
@@ -4748,10 +5179,8 @@
                     </div>
                   </div>
 
-                  <!-- Card Body -->
                   ${keg.expanded ? `
                     <div class="p-5 space-y-4">
-                      <!-- Bentuk Kegiatan Row -->
                       <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center gap-3">
                         <span class="px-2.5 py-1 rounded-lg bg-purple-100 text-purple-700 text-xs font-bold shrink-0 self-start sm:self-center">
                           Bentuk Kegiatan
@@ -4767,7 +5196,6 @@
                         </select>
                       </div>
 
-                      <!-- Dimensi Fokus Sub-cards -->
                       <div class="space-y-3">
                         ${dfList.map((df, dIdx) => {
                           const dimObj = KOKURIKULER_DATABASE.dimensi.find(d => d.id === df.dimensiId) || null;
@@ -4776,7 +5204,6 @@
 
                           return `
                             <div class="rounded-xl border border-slate-200 bg-white overflow-hidden">
-                              <!-- Dimensi Header -->
                               <div class="px-4 py-2.5 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
                                 <div class="flex items-center gap-2.5 flex-1 min-w-[220px]">
                                   <span class="px-2.5 py-0.5 rounded-md bg-blue-100 text-blue-700 text-xs font-bold shrink-0">
@@ -4809,7 +5236,6 @@
                                 </div>
                               </div>
 
-                              <!-- Dimensi Body (Subdimensi Checklist) -->
                               ${df.expanded !== false ? `
                                 <div class="p-4">
                                   ${!dimObj ? `
@@ -4851,7 +5277,6 @@
                         }).join('')}
                       </div>
 
-                      <!-- Footer Button: + Tambah Dimensi Fokus -->
                       <div class="pt-1">
                         <button type="button" onclick="addKokuDimensiFokus('${keg.id}')" class="px-3.5 py-2 bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition">
                           ${ICONS.plus}
@@ -5239,7 +5664,6 @@
             </div>
           </div>
 
-          <!-- Kepesertaan Matrix -->
           <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
             <div class="p-4 border-b border-slate-200 flex items-center justify-between">
               <div>
@@ -5927,7 +6351,6 @@
 
       return `
         <div class="space-y-5">
-          <!-- Control Bar -->
           <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-4 no-print">
             <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
               <div class="flex flex-wrap items-center gap-2">
@@ -5981,7 +6404,6 @@
             ` : ''}
           </div>
 
-          <!-- Printable Preview Area -->
           <div id="print-area" class="overflow-x-auto pb-8">
             ${renderPrintSheetsContainer(ws, selectedStudent)}
           </div>
@@ -6214,7 +6636,6 @@
             LAPORAN HASIL BELAJAR (RAPOR)
           </div>
 
-          <!-- Header Identitas -->
           <table class="w-full mb-3 text-[11px]">
             <tr>
               <td class="w-32 py-0.5">Nama Murid</td>
@@ -6250,7 +6671,6 @@
             </tr>
           </table>
 
-          <!-- A. Intrakurikuler -->
           <div class="font-bold mb-1">A. Intrakurikuler</div>
           <table class="rapor-table mb-3">
             <thead>
@@ -6278,7 +6698,6 @@
             </tbody>
           </table>
 
-          <!-- B. Kokurikuler -->
           <div class="font-bold mb-1">B. Kokurikuler (8 Dimensi Profil Lulusan)</div>
           <table class="rapor-table mb-3">
             <tbody>
@@ -6288,7 +6707,6 @@
             </tbody>
           </table>
 
-          <!-- C. Ekstrakurikuler -->
           <div class="font-bold mb-1">C. Ekstrakurikuler</div>
           <table class="rapor-table mb-3">
             <thead>
@@ -6317,7 +6735,6 @@
             </tbody>
           </table>
 
-          <!-- D. Ketidakhadiran & E. Catatan Wali Kelas -->
           <div class="grid grid-cols-12 gap-3 mb-4">
             <div class="col-span-5">
               <div class="font-bold mb-1">D. Ketidakhadiran</div>
@@ -6353,7 +6770,6 @@
             </div>
           ` : ''}
 
-          <!-- Tanda Tangan 3 Pihak -->
           <div class="mt-4 grid grid-cols-2 gap-4">
             <div class="text-center">
               <div>Mengetahui,</div>
@@ -6377,7 +6793,6 @@
 
     function renderPindahSekolahSheetHTML(ws, st, paperClass, fontClass) {
       const lokasi = getLokasiCetak(ws);
-      const tgl = formatTanggalIndo(ws.outputSettings.tanggalRapor);
       return `
         <div class="rapor-sheet ${paperClass} ${fontClass} text-xs">
           <div class="text-center font-bold text-sm uppercase mb-4">
@@ -6542,19 +6957,16 @@
             </div>
 
             <div class="space-y-2">
-              <label class="block text-xs font-bold text-slate-700">Tempel Kode <code>firebaseConfig</code> Sekolah Anda di Sini:</label>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <label class="block text-xs font-bold text-slate-700">Tempel Kode <code>firebaseConfig</code> Sekolah Anda di Sini:</label>
+                <button type="button" onclick="fillSampleFirebaseTemplate()" class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-semibold">
+                  Isi Contoh Template Format
+                </button>
+              </div>
               <textarea
                 id="custom-fb-config-input"
                 rows="6"
-                placeholder='Contoh:
-{
-  "apiKey": "AIzaSy...",
-  "authDomain": "erapor-sd.firebaseapp.com",
-  "projectId": "erapor-sd",
-  "storageBucket": "erapor-sd.appspot.com",
-  "messagingSenderId": "123456789",
-  "appId": "1:123456789:web:abcdef"
-}'
+                placeholder='Tempel const firebaseConfig = { ... } dari Firebase Console di sini...'
                 class="w-full p-3 border border-slate-300 rounded-xl font-mono text-xs bg-slate-50 focus:bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
               >${escapeHtml(storedCfg)}</textarea>
               <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -6568,6 +6980,19 @@
                 ` : ''}
               </div>
             </div>
+
+            ${storedCfg ? `
+              <div class="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
+                <div class="text-xs font-bold text-emerald-900">Link Instan Real-Time untuk Grup WA Guru (1 Klik Langsung Terhubung):</div>
+                <p class="text-[11px] text-emerald-800">Bagikan link ini ke Guru PAI, Guru PJOK, dan Wali Kelas 1–6. Saat mereka membuka link ini di HP, koneksi Cloud Real-Time langsung aktif otomatis tanpa perlu mengatur apa pun!</p>
+                <div class="flex flex-col sm:flex-row gap-2">
+                  <input type="text" id="magic-cloud-link-input" readonly value="${escapeHtml(typeof window.generateMagicCloudInviteLink === 'function' ? window.generateMagicCloudInviteLink() : '')}" class="flex-1 px-3 py-2 bg-white border border-emerald-300 rounded-xl text-[11px] font-mono text-slate-700" />
+                  <button type="button" onclick="copyMagicCloudInviteLink()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shrink-0">
+                    Salin Link Real-Time
+                  </button>
+                </div>
+              </div>
+            ` : ''}
           </div>
 
           <!-- Backup & Restore JSON -->
@@ -6606,6 +7031,20 @@
       `;
     }
 
+    function fillSampleFirebaseTemplate() {
+      const el = document.getElementById('custom-fb-config-input');
+      if (!el) return;
+      el.value = JSON.stringify({
+        apiKey: "GANTI_DENGAN_API_KEY_FIREBASE_ANDA",
+        authDomain: "erapor-sdntanjungjaya1.firebaseapp.com",
+        projectId: "erapor-sdntanjungjaya1",
+        storageBucket: "erapor-sdntanjungjaya1.firebasestorage.app",
+        messagingSenderId: "123456789012",
+        appId: "1:123456789012:web:abcdef123456"
+      }, null, 2);
+      showToast('Template format diisi. Ganti nilainya dengan firebaseConfig asli dari Firebase Console.', 'info');
+    }
+
     async function handleConnectCustomFirebase() {
       const raw = document.getElementById('custom-fb-config-input')?.value || '';
       if (typeof window.saveCustomFirebaseConfig !== 'function') return;
@@ -6621,19 +7060,13 @@
       render();
     }
 
-    function exportWorkspaceJSON() {
-      const ws = getActiveWorkspace();
-      const payload = {
-        app: 'E-Rapor SD Kurikulum Merdeka',
-        exportedAt: new Date().toISOString(),
-        workspace: ws
-      };
-      downloadFile(
-        JSON.stringify(payload, null, 2),
-        `Backup_ERapor_Kelas_${ws.akademik.kelas}_${ws.akademik.semester}.json`,
-        'application/json'
-      );
-      showToast('File Backup JSON berhasil diunduh!');
+    function copyMagicCloudInviteLink() {
+      const inp = document.getElementById('magic-cloud-link-input');
+      if (!inp || !inp.value) return;
+      inp.select();
+      inp.setSelectionRange(0, 99999);
+      document.execCommand('copy');
+      showToast('Link Cloud Real-Time berhasil disalin! Silakan tempel di Grup WA Guru.');
     }
 
     function importWorkspaceJSON(e) {
